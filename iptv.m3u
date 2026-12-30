@@ -7,6 +7,13 @@ https://jmp2.uk/plu-6792c30abc03978b9b8bb832.m3u8
 https://live-manifest.production-public.tubi.io/live/553b8d5e-fd2a-4a61-bdfa-73b34c299d75/playlist.m3u8
 #EXTINF:-1 tvg-id="NBAAntenaPlay.ro@SD" group-title="NBA Live (Canada)" tvg-logo="https://assets.antenaplay.ro/2024/10/25/HmBMStln2f1qwN0tAXpG.png",NBA AntenaPlay (576p)
 https://stream1.antenaplay.ro/promo/nba-meci/playlist.m3u8
+#EXTINF:-1 tvg-id="TSN1.ca@SD" tvg-logo="https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/canada/tsn-1-ca.png" http-referrer="https://tvnow.st/" http-user-agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/111.0.0.0 Safari/537.36" http-origin="https://tvnow.st" group-title="NBA Live (Canada)",TSN1
+#EXTVLCOPT:http-origin=https://tvnow.st
+#EXTVLCOPT:http-referrer=https://tvnow.st/
+#EXTVLCOPT:http-user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/111.0.0.0 Safari/537.36
+https://cache0.wonvt.st/live/0n9pw8q0xegbt00ff92x6/master.m3u8
+#EXTINF:-1 tvg-id="TSN1.ca@SD" tvg-logo="https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/canada/tsn-1-ca.png" http-referrer="https://tvnow.st/" http-user-agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/111.0.0.0 Safari/537.36" http-origin="https://tvnow.st" group-title="NBA Live (Canada)",TSN1 (pipe headers)
+https://cache0.wonvt.st/live/0n9pw8q0xegbt00ff92x6/master.m3u8|User-Agent=Mozilla/5.0%20%28Windows%20NT%2010.0%3B%20Win64%3B%20x64%29%20AppleWebKit/537.36%20%28KHTML%2C%20like%20Gecko%29%20Chrome/111.0.0.0%20Safari/537.36&Referer=https%3A//tvnow.st/&Origin=https%3A//tvnow.st
 #EXTINF:-1 tvg-id="TSN2.ca@SD" tvg-logo="https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/canada/tsn-2-ca.png" http-referrer="https://tvnow.st/" http-user-agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/111.0.0.0 Safari/537.36" http-origin="https://tvnow.st" group-title="NBA Live (Canada)",TSN2
 #EXTVLCOPT:http-origin=https://tvnow.st
 #EXTVLCOPT:http-referrer=https://tvnow.st/

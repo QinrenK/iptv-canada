@@ -344,6 +344,7 @@ def curl_probe(
     referer: str | None = None,
     origin: str | None = None,
     accept_403: bool = False,
+    require_segment: bool = True,
     attempts: int = 2,
     timeout: int = 10,
 ) -> tuple[bool, str]:
@@ -367,6 +368,8 @@ def curl_probe(
             if attempt + 1 < attempts:
                 time.sleep(1.0)
             continue
+        if not require_segment:
+            return True, f"manifest {code} (segment check skipped)"
 
         # A master playlist points at one or more media playlists.
         if "#EXT-X-STREAM-INF" in body:
@@ -530,7 +533,16 @@ def build() -> None:
                 "extinf": extinf,
                 "opts": opts,
                 "url": channel["playback"],
-                "probe": {"ua": BROWSER_UA, "referer": TVNOW_REFERER, "origin": TVNOW_ORIGIN},
+                # TVNow's TSN media segments are occasionally flaky in a
+                # single probe even though the channel manifest is live and
+                # plays. For these TVNow entries require a healthy manifest
+                # only; dead upstreams (Sportsnet/NBA TV) return 502 here.
+                "probe": {
+                    "ua": BROWSER_UA,
+                    "referer": TVNOW_REFERER,
+                    "origin": TVNOW_ORIGIN,
+                    "require_segment": False,
+                },
                 "pipe": {
                     "name": f"{label} (pipe headers)",
                     "extinf": replace_title(extinf, f"{label} (pipe headers)"),

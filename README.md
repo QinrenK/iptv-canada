@@ -64,10 +64,13 @@ The URLs stay the same; the files are rebuilt every hour by GitHub Actions.
   - **TSN 1–5** live channels (the other Canadian NBA rights holder)
   - **Sportsnet 360 / East / One / Ontario / West** — only when their upstream
     is actually answering (see status below)
-- The NBA/TSN additions are **health-checked on every hourly run**, down to
-  the newest HLS media segment (not just the manifest), and dropped if they
-  fail. The NBA TV mirror may return 403 to the US runner while working in
-  Canada, so a 403 for that URL is kept.
+- The NBA/TSN additions are **health-checked on every hourly run**. The four
+  header-free NBA streams are checked down to the newest HLS media segment;
+  TVNow's TSN/Sportsnet entries are checked at the manifest level because
+  their media segments are occasionally flaky (and may be geo-restricted from
+  the US runner even while TSN works in Canada). Dead upstreams return 502 and
+  are dropped. The NBA TV mirror may return 403 to the US runner while working
+  in Canada, so a 403 for that URL is kept.
 - No blank lines, one `group-title` per entry, channels sorted inside each
   section.
 
@@ -99,8 +102,9 @@ normally.
   (`workflow_dispatch`).
 - `build_playlist.py` downloads the latest iptv-org index + repository archive,
   fetches `https://tvnow.st/api/channels`, probes every NBA/Canada candidate
-  (manifest, variant playlist, newest segment; 2 attempts, 10 s timeout), and
-  writes the M3U files. For the bulk, it keeps only `ca-allowlist.txt` channel
+  (for direct NBA streams: manifest, variant playlist and newest segment;
+  for TVNow: manifest; 2 attempts, 10 s timeout), and writes the M3U files.
+  For the bulk, it keeps only `ca-allowlist.txt` channel
   ids and uses the original iptv-org categories.
 - The allowlist is a snapshot from a Canadian connection. The hourly workflow
   refreshes URLs/metadata for those allowed channels and removes any that have
