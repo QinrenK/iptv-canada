@@ -1,0 +1,547 @@
+#!/usr/bin/env python3
+"""Build a self-updating, category-grouped IPTV playlist for Canada.
+
+Sources
+-------
+* https://iptv-org.github.io/iptv/index.m3u
+    The 11k+ channel iptv-org index. iptv-org maintains and checks this list
+    upstream; we only reorganise it into clean top-level categories.
+* https://github.com/iptv-org/iptv (master archive)
+    Used for the NBA-branded streams that are not in the main index
+    (The NBA Channel, NBA FAST Channel).
+* https://tvnow.st/api/channels
+    Live Canadian sports channels that iptv-org does not carry: TSN 1-5,
+    Sportsnet, and NBA TV. This is the same provider used by doms9/iptv's
+    hourly health-checked playlist. Streams are probed before being included;
+    a channel whose upstream is down is left out and picked up again on a
+    later run when it recovers.
+
+Outputs: iptv.m3u (everything) and nba-live.m3u (the NBA section only).
+"""
+
+from __future__ import annotations
+
+import concurrent.futures as cf
+import io
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+import urllib.request
+import zipfile
+from collections import OrderedDict, defaultdict
+from urllib.parse import quote
+
+INDEX_URL = "https://iptv-org.github.io/iptv/index.m3u"
+REPO_ZIP_URL = "https://github.com/iptv-org/iptv/archive/refs/heads/master.zip"
+TVNOW_API_URL = "https://tvnow.st/api/channels"
+TVNOW_ORIGIN = "https://tvnow.st"
+TVNOW_REFERER = "https://tvnow.st/"
+BROWSER_UA = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/111.0.0.0 Safari/537.36"
+)
+
+OUT_ALL = "iptv.m3u"
+OUT_NBA = "nba-live.m3u"
+
+# ---------------------------------------------------------------------------
+# Category normalisation: iptv-org's 30 primary categories -> 13 clear sections
+# ---------------------------------------------------------------------------
+CATEGORY_MAP = {
+    "Sports": "Sports",
+    "News": "News",
+    "Movies": "Movies",
+    "Series": "Series",
+    "Kids": "Kids",
+    "Animation": "Kids",
+    "Family": "Kids",
+    "Music": "Music",
+    "Documentary": "Documentary",
+    "Entertainment": "Entertainment",
+    "Comedy": "Entertainment",
+    "Classic": "Entertainment",
+    "Lifestyle": "Lifestyle",
+    "Cooking": "Lifestyle",
+    "Travel": "Lifestyle",
+    "Outdoor": "Lifestyle",
+    "Auto": "Lifestyle",
+    "Shop": "Lifestyle",
+    "Religious": "Religious",
+    "Culture": "Culture & Education",
+    "Education": "Culture & Education",
+    "Science": "Culture & Education",
+    "General": "General",
+    "Public": "General",
+    "Undefined": "Other",
+    "Legislative": "Other",
+    "Business": "Other",
+    "Weather": "Other",
+    "Relax": "Other",
+    "Interactive": "Other",
+}
+
+NBA_SECTION = "NBA Live (Canada)"
+SECTION_ORDER = [
+    NBA_SECTION,
+    "Sports",
+    "News",
+    "Movies",
+    "Series",
+    "Kids",
+    "Music",
+    "Documentary",
+    "Entertainment",
+    "Lifestyle",
+    "Religious",
+    "Culture & Education",
+    "General",
+    "Other",
+]
+
+# tv-logo/tv-logos paths (verified reachable).
+TVLOGOS_CA = (
+    "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/canada/"
+)
+NBA_TV_LOGO = (
+    "https://raw.githubusercontent.com/tv-logo/tv-logos/main/"
+    "countries/united-states/nba-tv-us.png"
+)
+
+# Order is intentional: Sportsnet first (the Canadian NBA carrier many users
+# look for), then TSN 1-5, then NBA TV's TVNow mirror. Anything missing from
+# the TVNow API or failing the health check is simply skipped.
+TVNOW_CHANNELS = [
+    {"slug": "sportsnet-360", "tvg_id": "Sportsnet360.ca@SD",
+     "logo": TVLOGOS_CA + "sportsnet-360-ca.png"},
+    {"slug": "sportsnet-east", "tvg_id": "Sportsnet.ca@East",
+     "logo": TVLOGOS_CA + "sportsnet-east-ca.png"},
+    {"slug": "sportsnet-one", "tvg_id": "SportsnetOne.ca@SD",
+     "logo": TVLOGOS_CA + "sportsnet-one-ca.png"},
+    {"slug": "sportsnet-ontario", "tvg_id": "Sportsnet.ca@Ontario",
+     "logo": TVLOGOS_CA + "sportsnet-ontario-ca.png"},
+    {"slug": "sportsnet-west", "tvg_id": "Sportsnet.ca@West",
+     "logo": TVLOGOS_CA + "sportsnet-west-ca.png"},
+    {"slug": "sportsnet-pacific", "tvg_id": "Sportsnet.ca@Pacific",
+     "logo": TVLOGOS_CA + "sportsnet-pacific-ca.png"},
+    {"slug": "sportsnet-world", "tvg_id": "SportsnetWorld.ca@SD",
+     "logo": TVLOGOS_CA + "sportsnet-world-ca.png"},
+    {"slug": "tsn1", "tvg_id": "TSN1.ca@SD",
+     "logo": TVLOGOS_CA + "tsn-1-ca.png"},
+    {"slug": "tsn2", "tvg_id": "TSN2.ca@SD",
+     "logo": TVLOGOS_CA + "tsn-2-ca.png"},
+    {"slug": "tsn3", "tvg_id": "TSN3.ca@SD",
+     "logo": TVLOGOS_CA + "tsn-3-ca.png"},
+    {"slug": "tsn4", "tvg_id": "TSN4.ca@SD",
+     "logo": TVLOGOS_CA + "tsn-4-ca.png"},
+    {"slug": "tsn5", "tvg_id": "TSN5.ca@SD",
+     "logo": TVLOGOS_CA + "tsn-5-ca.png"},
+    {"slug": "nba-tv", "tvg_id": "NBATV.us@SD", "label": "NBA TV (TVNow)",
+     "logo": NBA_TV_LOGO},
+]
+
+# NBA-branded streams that are verified to play from Canada. They are pinned
+# to specific mirrors (the US-only mirrors in iptv-org are geo-blocked here).
+# Each entry is still health-checked on every build.
+# Format: (stream file, stream URL, tvg-id, fallback display name, fallback logo)
+NBA_PINNED = [
+    ("us.m3u", "http://rezofoot.tv/NBATV/index.m3u8",
+     "NBATV.us@SD", "NBA TV (720p)", NBA_TV_LOGO),
+    ("us_pluto.m3u", "https://jmp2.uk/plu-6792c30abc03978b9b8bb832.m3u8",
+     "", "The NBA Channel (720p)", NBA_TV_LOGO),
+    ("us_tubi.m3u",
+     "https://live-manifest.production-public.tubi.io/live/"
+     "553b8d5e-fd2a-4a61-bdfa-73b34c299d75/playlist.m3u8",
+     "", "NBA FAST Channel (720p)", NBA_TV_LOGO),
+    ("ro.m3u", "https://stream1.antenaplay.ro/promo/nba-meci/playlist.m3u8",
+     "NBAAntenaPlay.ro@SD", "NBA AntenaPlay (576p)", None),
+]
+
+
+# ---------------------------------------------------------------------------
+# M3U helpers
+# ---------------------------------------------------------------------------
+def fetch_bytes(url: str, headers: dict | None = None, timeout: int = 180) -> bytes:
+    request_headers = {"User-Agent": BROWSER_UA}
+    if headers:
+        request_headers.update(headers)
+    req = urllib.request.Request(url, headers=request_headers)
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return resp.read()
+
+
+def split_extinf(extinf: str) -> tuple[str, str]:
+    """Split an #EXTINF line at the first comma outside double quotes."""
+    in_quotes = False
+    for i, ch in enumerate(extinf):
+        if ch == '"':
+            in_quotes = not in_quotes
+        elif ch == "," and not in_quotes:
+            return extinf[:i], extinf[i + 1:]
+    raise ValueError(f"Malformed EXTINF (no unquoted comma): {extinf[:100]}")
+
+
+def get_attr(extinf: str, name: str):
+    m = re.search(rf'(?<=\s){re.escape(name)}="([^"]*)"', extinf)
+    return m.group(1) if m else None
+
+
+def set_attr(extinf: str, name: str, value: str) -> str:
+    if re.search(rf'(?<=\s){re.escape(name)}="[^"]*"', extinf):
+        return re.sub(
+            rf'(?<=\s){re.escape(name)}="[^"]*"',
+            lambda _m: f'{name}="{value}"',
+            extinf,
+            count=1,
+        )
+    head, title = split_extinf(extinf)
+    return f'{head} {name}="{value}",{title}'
+
+
+def title_of(extinf: str) -> str:
+    return split_extinf(extinf)[1]
+
+
+def replace_title(extinf: str, new_title: str) -> str:
+    head, _ = split_extinf(extinf)
+    return f"{head},{new_title}"
+
+
+def pipe_header_url(url: str) -> str:
+    """Kodi/TiviMate-style per-URL headers (pipe-separated, URL-encoded)."""
+    headers = "&".join(
+        [
+            f"User-Agent={quote(BROWSER_UA)}",
+            f"Referer={quote(TVNOW_REFERER)}",
+            f"Origin={quote(TVNOW_ORIGIN)}",
+        ]
+    )
+    return f"{url}|{headers}"
+
+
+def parse_m3u(text: str) -> list[dict]:
+    lines = text.splitlines()
+    entries: list[dict] = []
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        if not line.startswith("#EXTINF"):
+            i += 1
+            continue
+        extinf = line
+        opts: list[str] = []
+        i += 1
+        while i < len(lines) and lines[i].startswith("#"):
+            opts.append(lines[i])
+            i += 1
+        url = None
+        if i < len(lines) and lines[i] and not lines[i].startswith("#"):
+            url = lines[i]
+            i += 1
+        entries.append(
+            {"extinf": extinf, "opts": opts, "url": url, "title": title_of(extinf)}
+        )
+    return entries
+
+
+def render_entry(entry: dict) -> list[str]:
+    out = [entry["extinf"], *entry["opts"]]
+    if entry["url"]:
+        out.append(entry["url"])
+    return out
+
+
+def write_playlist(path: str, lines: list[str]) -> None:
+    tmp = f"{path}.tmp"
+    with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write("\n".join(lines) + "\n")
+    # atomic replace so a failed build never leaves a half-written playlist
+    os.replace(tmp, path)
+
+
+# ---------------------------------------------------------------------------
+# Health check
+# ---------------------------------------------------------------------------
+def curl_probe(
+    url: str,
+    *,
+    ua: str = BROWSER_UA,
+    referer: str | None = None,
+    origin: str | None = None,
+    attempts: int = 2,
+    timeout: int = 10,
+) -> tuple[bool, str]:
+    """Return (looks_healthy, status).
+
+    A healthy stream answers 200/206 with an HLS content type. We download
+    only the first ~2 KB of the manifest, which keeps the hourly run cheap.
+    """
+    last = "no attempt"
+    for attempt in range(attempts):
+        cmd = [
+            "curl", "-sS", "-L", "--max-time", str(timeout), "-o", "/dev/null",
+            "-w", "%{http_code}|%{content_type}|%{size_download}",
+            "-A", ua, "-r", "0-2000",
+        ]
+        if referer:
+            cmd += ["-e", referer]
+        if origin:
+            cmd += ["-H", f"Origin: {origin}"]
+        cmd.append(url)
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout + 5)
+        except subprocess.TimeoutExpired:
+            last = "timeout"
+            continue
+        out = (proc.stdout or "").strip()
+        parts = out.split("|")
+        code = parts[0] if len(parts) > 0 else ""
+        ctype = parts[1] if len(parts) > 1 else ""
+        size = parts[2] if len(parts) > 2 else "0"
+        last = f"{code or '000'} {ctype or '-'} {size}B"
+        if code in ("200", "206") and "mpegurl" in ctype.lower() and size not in ("", "0"):
+            return True, last
+        if attempt + 1 < attempts:
+            time.sleep(1.0)
+    return False, last
+
+
+def header_values(entry: dict) -> tuple[str, str | None, str | None]:
+    """Extract user-agent/referrer/origin from EXTINF attrs or #EXTVLCOPT."""
+    ua = get_attr(entry["extinf"], "http-user-agent") or BROWSER_UA
+    referer = get_attr(entry["extinf"], "http-referrer")
+    origin = get_attr(entry["extinf"], "http-origin")
+    for opt in entry["opts"]:
+        if opt.startswith("#EXTVLCOPT:http-user-agent="):
+            ua = opt.split("=", 1)[1]
+        elif opt.startswith("#EXTVLCOPT:http-referrer="):
+            referer = opt.split("=", 1)[1]
+        elif opt.startswith("#EXTVLCOPT:http-origin="):
+            origin = opt.split("=", 1)[1]
+    return ua, referer, origin
+
+
+# ---------------------------------------------------------------------------
+# Build
+# ---------------------------------------------------------------------------
+def load_tvnow_channels() -> dict[str, dict]:
+    raw = fetch_bytes(TVNOW_API_URL, {"Accept": "application/json"}, timeout=60)
+    data = json.loads(raw.decode("utf-8"))
+    if not data.get("ok"):
+        raise RuntimeError(f"TVNow API returned ok=false: {data.get('error')}")
+    return {
+        c["slug"]: c
+        for c in data.get("channels", [])
+        if c.get("slug") and c.get("playback")
+    }
+
+
+def build() -> None:
+    print("Downloading iptv-org index ...", file=sys.stderr)
+    index_entries = parse_m3u(
+        fetch_bytes(INDEX_URL).decode("utf-8", errors="replace")
+    )
+    print(f"  {len(index_entries)} channels", file=sys.stderr)
+
+    print("Downloading iptv-org repository archive ...", file=sys.stderr)
+    archive = fetch_bytes(REPO_ZIP_URL)
+
+    print("Fetching TVNow channel API ...", file=sys.stderr)
+    tvnow_channels = load_tvnow_channels()
+    print(f"  {len(tvnow_channels)} channels offered", file=sys.stderr)
+
+    # Logos and metadata from the main index.
+    logo_by_id: dict[str, str] = {}
+    for entry in index_entries:
+        tvg_id = get_attr(entry["extinf"], "tvg-id") or ""
+        logo = get_attr(entry["extinf"], "tvg-logo")
+        if tvg_id and logo:
+            logo_by_id.setdefault(tvg_id, logo)
+
+    # ---- Parse the stream files we need from the archive ---------------
+    needed_files = {source[0] for source in NBA_PINNED}
+    stream_files: dict[str, list[dict]] = {}
+    with zipfile.ZipFile(io.BytesIO(archive)) as zf:
+        archive_names = set(zf.namelist())
+        for filename in needed_files:
+            path = f"iptv-master/streams/{filename}"
+            if path not in archive_names:
+                print(f"  ! missing stream file in archive: {path}", file=sys.stderr)
+                stream_files[filename] = []
+                continue
+            stream_files[filename] = parse_m3u(
+                zf.read(path).decode("utf-8", errors="replace")
+            )
+
+    # ---- Build candidate entries (all go through the health check) ------
+    pending: list[dict] = []
+
+    # TVNow: TSN / Sportsnet / NBA TV with their required headers.
+    for spec in TVNOW_CHANNELS:
+        channel = tvnow_channels.get(spec["slug"])
+        if channel is None:
+            print(f"  skip {spec['slug']} (not in TVNow API)", file=sys.stderr)
+            continue
+        label = spec.get("label") or channel.get("name") or spec["slug"]
+        extinf = (
+            f'#EXTINF:-1 tvg-id="{spec["tvg_id"]}" tvg-logo="{spec["logo"]}" '
+            f'http-referrer="{TVNOW_REFERER}" http-user-agent="{BROWSER_UA}" '
+            f'http-origin="{TVNOW_ORIGIN}" group-title="{NBA_SECTION}",{label}'
+        )
+        opts = [
+            f"#EXTVLCOPT:http-origin={TVNOW_ORIGIN}",
+            f"#EXTVLCOPT:http-referrer={TVNOW_REFERER}",
+            f"#EXTVLCOPT:http-user-agent={BROWSER_UA}",
+        ]
+        pending.append(
+            {
+                "name": label,
+                "extinf": extinf,
+                "opts": opts,
+                "url": channel["playback"],
+                "probe": {"ua": BROWSER_UA, "referer": TVNOW_REFERER, "origin": TVNOW_ORIGIN},
+                "pipe": {
+                    "name": f"{label} (pipe headers)",
+                    "extinf": replace_title(extinf, f"{label} (pipe headers)"),
+                    "opts": [],
+                    "url": pipe_header_url(channel["playback"]),
+                },
+            }
+        )
+
+    # Pinned NBA-branded entries (metadata from iptv-org, checked here).
+    for filename, url, tvg_id, fallback_name, fallback_logo in NBA_PINNED:
+        source = next(
+            (e for e in stream_files.get(filename, []) if e["url"] == url), None
+        )
+        if source is None:
+            print(
+                f"  ! source missing from {filename}, using fallback metadata: {url}",
+                file=sys.stderr,
+            )
+            extinf = (
+                f'#EXTINF:-1 tvg-id="{tvg_id}" group-title="{NBA_SECTION}",'
+                f"{fallback_name}"
+            )
+            opts: list[str] = []
+        else:
+            extinf = set_attr(source["extinf"], "group-title", NBA_SECTION)
+            opts = list(source["opts"])
+
+        if not get_attr(extinf, "tvg-logo"):
+            logo = logo_by_id.get(tvg_id) or fallback_logo
+            if logo:
+                extinf = set_attr(extinf, "tvg-logo", logo)
+
+        ua, referer, origin = header_values(
+            {"extinf": extinf, "opts": opts}
+        )
+        pending.append(
+            {
+                "name": title_of(extinf),
+                "extinf": extinf,
+                "opts": opts,
+                "url": url,
+                "probe": {"ua": ua, "referer": referer, "origin": origin},
+            }
+        )
+
+    # Health check in parallel; keep only the entries that answer.
+    print(f"Checking {len(pending)} NBA Live (Canada) streams ...", file=sys.stderr)
+    with cf.ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(
+            pool.map(
+                lambda item: curl_probe(item["url"], **item["probe"]),
+                pending,
+            )
+        )
+
+    nba_entries: list[dict] = []
+    for item, (ok, status) in zip(pending, results):
+        print(f"  {'OK  ' if ok else 'DROP'} {item['name']:32s} {status}",
+              file=sys.stderr)
+        if ok:
+            nba_entries.append(
+                {
+                    "extinf": item["extinf"],
+                    "opts": item["opts"],
+                    "url": item["url"],
+                    "title": title_of(item["extinf"]),
+                }
+            )
+            if item.get("pipe"):
+                pipe = item["pipe"]
+                nba_entries.append(
+                    {
+                        "extinf": pipe["extinf"],
+                        "opts": pipe["opts"],
+                        "url": pipe["url"],
+                        "title": title_of(pipe["extinf"]),
+                    }
+                )
+
+    print(f"  {NBA_SECTION}: {len(nba_entries)} entries", file=sys.stderr)
+
+    # ---- Normalise every main-index channel into its section ------------
+    buckets: dict[str, list[dict]] = defaultdict(list)
+    unknown: dict[str, int] = defaultdict(int)
+    for entry in index_entries:
+        if not entry["url"]:
+            continue
+        group = (
+            (get_attr(entry["extinf"], "group-title") or "Undefined")
+            .split(";")[0]
+            .strip()
+        )
+        section = CATEGORY_MAP.get(group)
+        if section is None:
+            unknown[group] += 1
+            section = "Other"
+        extinf = set_attr(entry["extinf"], "group-title", section)
+        buckets[section].append(
+            {
+                "extinf": extinf,
+                "opts": entry["opts"],
+                "url": entry["url"],
+                "title": title_of(extinf),
+            }
+        )
+
+    if unknown:
+        print(f"  unmapped categories -> Other: {dict(unknown)}", file=sys.stderr)
+
+    for section in buckets:
+        buckets[section].sort(key=lambda e: e["title"].casefold())
+
+    # ---- Write playlists ------------------------------------------------
+    header = ['#EXTM3U x-tvg-url="https://epg.kanya.io/us/guide.xml.gz"']
+
+    all_lines = list(header)
+    counts: OrderedDict[str, int] = OrderedDict()
+    counts[NBA_SECTION] = len(nba_entries)
+    all_lines.extend(line for e in nba_entries for line in render_entry(e))
+    for section in SECTION_ORDER[1:]:
+        entries = buckets.get(section, [])
+        counts[section] = len(entries)
+        all_lines.extend(line for e in entries for line in render_entry(e))
+
+    write_playlist(OUT_ALL, all_lines)
+
+    nba_lines = list(header)
+    nba_lines.extend(line for e in nba_entries for line in render_entry(e))
+    write_playlist(OUT_NBA, nba_lines)
+
+    total = sum(counts.values())
+    print(
+        f"Wrote {OUT_ALL} ({total} entries) and {OUT_NBA} "
+        f"({counts[NBA_SECTION]} entries)",
+        file=sys.stderr,
+    )
+    for section, n in counts.items():
+        print(f"  {section:20s} {n:5d}", file=sys.stderr)
+
+
+if __name__ == "__main__":
+    build()
