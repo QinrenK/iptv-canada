@@ -46,6 +46,7 @@ BROWSER_UA = (
 
 OUT_ALL = "iptv.m3u"
 OUT_NBA = "nba-live.m3u"
+OUT_NBA_DIRECT = "nba-direct.m3u"
 
 # ---------------------------------------------------------------------------
 # Category normalisation: iptv-org's 30 primary categories -> 13 clear sections
@@ -550,6 +551,7 @@ def build() -> None:
                 "extinf": extinf,
                 "opts": opts,
                 "url": url,
+                "direct": True,
                 "probe": {
                     "ua": ua,
                     "referer": referer,
@@ -569,29 +571,39 @@ def build() -> None:
             )
         )
 
-    nba_entries: list[dict] = []
+    direct_entries: list[dict] = []
+    tvnow_entries: list[tuple[dict, dict]] = []
     for item, (ok, status) in zip(pending, results):
         print(f"  {'OK  ' if ok else 'DROP'} {item['name']:32s} {status}",
               file=sys.stderr)
-        if ok:
+        if not ok:
+            continue
+        entry = {
+            "extinf": item["extinf"],
+            "opts": item["opts"],
+            "url": item["url"],
+            "title": title_of(item["extinf"]),
+        }
+        if item.get("direct"):
+            direct_entries.append(entry)
+        else:
+            tvnow_entries.append((item, entry))
+
+    # Header-free NBA-branded channels first: these play in the widest set of
+    # players. TSN/Sportsnet need per-stream Origin headers, so they go after.
+    nba_entries: list[dict] = list(direct_entries)
+    for item, entry in tvnow_entries:
+        nba_entries.append(entry)
+        if item.get("pipe"):
+            pipe = item["pipe"]
             nba_entries.append(
                 {
-                    "extinf": item["extinf"],
-                    "opts": item["opts"],
-                    "url": item["url"],
-                    "title": title_of(item["extinf"]),
+                    "extinf": pipe["extinf"],
+                    "opts": pipe["opts"],
+                    "url": pipe["url"],
+                    "title": title_of(pipe["extinf"]),
                 }
             )
-            if item.get("pipe"):
-                pipe = item["pipe"]
-                nba_entries.append(
-                    {
-                        "extinf": pipe["extinf"],
-                        "opts": pipe["opts"],
-                        "url": pipe["url"],
-                        "title": title_of(pipe["extinf"]),
-                    }
-                )
 
     print(f"  {NBA_SECTION}: {len(nba_entries)} entries", file=sys.stderr)
 
@@ -644,9 +656,15 @@ def build() -> None:
     nba_lines.extend(line for e in nba_entries for line in render_entry(e))
     write_playlist(OUT_NBA, nba_lines)
 
+    direct_lines = ["#EXTM3U"]
+    direct_lines.extend(line for e in direct_entries for line in render_entry(e))
+    write_playlist(OUT_NBA_DIRECT, direct_lines)
+    print(f"  {OUT_NBA_DIRECT}: {len(direct_entries)} header-free NBA entries",
+          file=sys.stderr)
+
     total = sum(counts.values())
     print(
-        f"Wrote {OUT_ALL} ({total} entries) and {OUT_NBA} "
+        f"Wrote {OUT_ALL} ({total} entries), {OUT_NBA} "
         f"({counts[NBA_SECTION]} entries)",
         file=sys.stderr,
     )

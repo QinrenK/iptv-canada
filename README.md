@@ -12,6 +12,12 @@ https://raw.githubusercontent.com/QinrenK/iptv-canada/main/iptv.m3u
 https://raw.githubusercontent.com/QinrenK/iptv-canada/main/nba-live.m3u
 ```
 
+**NBA Live (Canada) direct-only (no TSN headers, four header-free streams):**
+
+```
+https://raw.githubusercontent.com/QinrenK/iptv-canada/main/nba-direct.m3u
+```
+
 Paste the first link into VLC, TiviMate, OTT Navigator, IPTVnator, Kodi (PVR
 IPTV Simple Client), Jellyfin Live TV, or any other M3U/live-stream player. The
 URL stays the same; it is rebuilt every hour by GitHub Actions.
@@ -25,13 +31,12 @@ URL stays the same; it is rebuilt every hour by GitHub Actions.
   Documentary, Entertainment, Lifestyle, Religious, Culture & Education,
   General, Other.
 - **NBA Live (Canada)** as the first section:
+  - **First four entries are header-free** and work in the widest range of
+    players: NBA TV, The NBA Channel (Pluto TV), NBA FAST Channel (Tubi),
+    NBA AntenaPlay.
   - **TSN 1–5** live channels (the other Canadian NBA rights holder)
   - **Sportsnet 360 / East / One / Ontario / West** — only when their upstream
     is actually answering (see status below)
-  - **NBA TV** (verified working mirror)
-  - **The NBA Channel** (Pluto TV)
-  - **NBA FAST Channel** (Tubi)
-  - **NBA AntenaPlay** (Romania)
 - Every stream added on top of iptv-org is **health-checked on every hourly
   run**, all the way down to the **newest HLS media segment** (not just the
   manifest) and dropped if that fails. One exception: the NBA TV mirror can
@@ -100,6 +105,10 @@ NBA-branded entries and the normal iptv-org channels do not depend on that
 header. VLC in particular is known not to always send an `Origin` header from
 `#EXTVLCOPT`; if TSN returns 403 in VLC, use TiviMate / OTT Navigator / Kodi
 (or another player with custom-header support) for those entries.
+
+If the main playlist still does not play the NBA streams, try
+`nba-direct.m3u` first — it contains only the four header-free streams and
+exists to isolate player/network problems.
 
 ## Research notes
 
