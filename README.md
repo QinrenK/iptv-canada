@@ -34,10 +34,10 @@ URL stays the same; it is rebuilt every hour by GitHub Actions.
   - **NBA AntenaPlay** (Romania)
 - Every stream added on top of iptv-org is **health-checked on every hourly
   run**, all the way down to the **newest HLS media segment** (not just the
-  manifest) and dropped if that fails. One exception: the NBA TV mirror only
-  answers residential Canadian IPs and returns 403 to GitHub's US datacenter
-  runner, so a 403 for that one URL is treated as "still available in Canada,
-  keep"; 404/timeouts still drop it. The bulk iptv-org list is maintained and
+  manifest) and dropped if that fails. One exception: the NBA TV mirror can
+  return 403 to GitHub's US datacenter runner even while it works from Canada,
+  so a 403 for that one URL is treated as "still available in Canada, keep";
+  404/timeouts still drop it. The bulk iptv-org list is maintained and
   validated by iptv-org itself.
 - No blank lines, one `group-title` per entry, channels sorted inside each
   section.
@@ -54,14 +54,15 @@ Checked from Ontario on **2026-12-29 23:00 ET**:
 | Sportsnet Pacific, World | Not offered by the TVNow API |
 | NBA TV, The NBA Channel, NBA FAST, NBA AntenaPlay | Healthy |
 
-Sportsnet is **not dead in the playlist** — the builder re-checks it every run.
+Sportsnet is **not permanently excluded** — the builder re-checks it every run.
 The moment TVNow's Sportsnet upstream returns 200/HLS, those channels are added
 automatically; no link change and no manual action needed. The same applies to
 anything else that comes back.
 
-One runner-versus-Canada gotcha: the NBA TV mirror `rezofoot.tv` answers 200
-from Ontario but 403 from GitHub's US runners, so the generator keeps that
-particular mirror when the probe sees 403. Other links are treated normally.
+One runner-versus-Canada gotcha: the NBA TV mirror `rezofoot.tv` has answered
+200 from Ontario but 403 from GitHub's US runners at times, so the generator
+keeps that particular mirror when the probe sees 403. Other links are treated
+normally.
 
 ## How the updating works
 
@@ -96,8 +97,9 @@ Every such entry is present twice in the playlist:
 Use the entry your player understands. A player that ignores per-channel
 headers and cannot send `Origin` will get **403** for TSN/Sportsnet; the
 NBA-branded entries and the normal iptv-org channels do not depend on that
-header. If your player is VLC, try the pipe entry; if that doesn't play,
-TiviMate/OTT Navigator/Kodi handle the headers.
+header. VLC in particular is known not to always send an `Origin` header from
+`#EXTVLCOPT`; if TSN returns 403 in VLC, use TiviMate / OTT Navigator / Kodi
+(or another player with custom-header support) for those entries.
 
 ## Research notes
 
