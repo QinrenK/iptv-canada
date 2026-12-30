@@ -28,6 +28,14 @@ https://qinrenk.github.io/iptv-canada/nba-live.m3u
 https://qinrenk.github.io/iptv-canada/nba-direct.m3u
 ```
 
+**APTV (iOS) host** — the same lists with the pipe-header duplicates removed
+(APTV does not understand `URL|Header=Value` entries):
+
+```
+https://qinrenk.github.io/iptv-canada/aptv.m3u
+https://qinrenk.github.io/iptv-canada/aptv-nba.m3u
+```
+
 Paste the main link into VLC, TiviMate, OTT Navigator, IPTVnator, Kodi (PVR
 IPTV Simple Client), Jellyfin Live TV, or any other M3U/live-stream player.
 The URLs stay the same; the files are rebuilt every hour by GitHub Actions.
@@ -36,7 +44,8 @@ The URLs stay the same; the files are rebuilt every hour by GitHub Actions.
 
 ## What's inside
 
-- **All 11,136 channels** from [iptv-org/iptv](https://github.com/iptv-org/iptv),
+- **The full iptv-org catalogue** (about 11,200 channels at the time of writing)
+  from [iptv-org/iptv](https://github.com/iptv-org/iptv),
   merged into 13 clear sections: Sports, News, Movies, Series, Kids, Music,
   Documentary, Entertainment, Lifestyle, Religious, Culture & Education,
   General, Other.
@@ -119,6 +128,33 @@ header. VLC in particular is known not to always send an `Origin` header from
 If the main playlist still does not play the NBA streams, try
 `nba-direct.m3u` first — it contains only the four header-free streams and
 exists to isolate player/network problems.
+
+## APTV on iOS — black TSN entries fix
+
+APTV does not send the `Origin` header that TVNow's TSN streams require, and
+it does not understand the `(pipe headers)` entries. The TSN entries can be
+made to play by setting request headers on the **source** in APTV:
+
+1. In APTV open **Config Center** and add/edit the subscription.
+2. Use one of the `aptv*.m3u` Pages links above (no pipe-header entries).
+3. Open **Custom Header** (自定义 Header) and enter these lines, one per line:
+
+   ```
+   Origin=https://tvnow.st
+   Referer=https://tvnow.st/
+   User-Agent=Mozilla/5.0
+   ```
+
+4. Save, then refresh the source (turning on “auto refresh configuration” is
+   recommended).
+
+These headers apply to every channel in that APTV source. For a clean setup
+add `aptv-nba.m3u` as its own source with the custom headers, and optionally
+`aptv.m3u` as a second source without custom headers for all the other
+categories.
+
+The four header-free entries (NBA TV, The NBA Channel, NBA FAST Channel,
+NBA AntenaPlay) do not need `Origin`; they should play in APTV directly.
 
 ## Research notes
 

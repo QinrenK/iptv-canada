@@ -47,6 +47,8 @@ BROWSER_UA = (
 OUT_ALL = "iptv.m3u"
 OUT_NBA = "nba-live.m3u"
 OUT_NBA_DIRECT = "nba-direct.m3u"
+OUT_APTV_ALL = "aptv.m3u"
+OUT_APTV_NBA = "aptv-nba.m3u"
 
 # ---------------------------------------------------------------------------
 # Category normalisation: iptv-org's 30 primary categories -> 13 clear sections
@@ -391,22 +393,26 @@ def curl_probe(
             if not segments:
                 continue
             checked_any = True
-            segment_url = urljoin(playlist_url, segments[-1])
-            scode, sctype, ssize = curl_segment(
-                segment_url, ua, referer, origin, timeout
-            )
-            last = f"manifest 200, segment {scode} {sctype or '-'} {ssize}B"
-            try:
-                size_ok = int(ssize) > 1000
-            except ValueError:
-                size_ok = False
-            if (
-                scode in ("200", "206")
-                and size_ok
-                and "text/html" not in sctype.lower()
-                and "json" not in sctype.lower()
-            ):
-                return True, last
+            # TVNow's segment upstreams occasionally fail a single request
+            # with a transient 502. Try the last three segments before calling
+            # a live channel dead.
+            for segment_uri in reversed(segments[-3:]):
+                segment_url = urljoin(playlist_url, segment_uri)
+                scode, sctype, ssize = curl_segment(
+                    segment_url, ua, referer, origin, timeout
+                )
+                last = f"manifest 200, segment {scode} {sctype or '-'} {ssize}B"
+                try:
+                    size_ok = int(ssize) > 1000
+                except ValueError:
+                    size_ok = False
+                if (
+                    scode in ("200", "206")
+                    and size_ok
+                    and "text/html" not in sctype.lower()
+                    and "json" not in sctype.lower()
+                ):
+                    return True, last
 
         if not checked_any:
             last = "manifest 200, no segments"
@@ -661,6 +667,33 @@ def build() -> None:
     write_playlist(OUT_NBA_DIRECT, direct_lines)
     print(f"  {OUT_NBA_DIRECT}: {len(direct_entries)} header-free NBA entries",
           file=sys.stderr)
+
+    # APTV has no per-channel pipe-header syntax. Keep only the normal entries
+    # (the NBA group's Origin/Referer headers are supplied in APTV's own
+    # "Custom Header" field for that source).
+    aptv_nba_entries = [
+        e for e in nba_entries if not e["title"].endswith(" (pipe headers)")
+    ]
+
+    aptv_nba_lines = list(header)
+    aptv_nba_lines.extend(
+        line for e in aptv_nba_entries for line in render_entry(e)
+    )
+    write_playlist(OUT_APTV_NBA, aptv_nba_lines)
+
+    aptv_all_lines = list(header)
+    aptv_all_lines.extend(
+        line for e in aptv_nba_entries for line in render_entry(e)
+    )
+    for section in SECTION_ORDER[1:]:
+        aptv_all_lines.extend(
+            line for e in buckets.get(section, []) for line in render_entry(e)
+        )
+    write_playlist(OUT_APTV_ALL, aptv_all_lines)
+    print(
+        f"  {OUT_APTV_ALL} / {OUT_APTV_NBA}: APTV-safe (no pipe-header entries)",
+        file=sys.stderr,
+    )
 
     total = sum(counts.values())
     print(
