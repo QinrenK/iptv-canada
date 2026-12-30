@@ -33,11 +33,12 @@ URL stays the same; it is rebuilt every hour by GitHub Actions.
   - **NBA FAST Channel** (Tubi)
   - **NBA AntenaPlay** (Romania)
 - Every stream added on top of iptv-org is **health-checked on every hourly
-  run** and dropped if it does not answer 200/206 with an HLS manifest. One
-  exception: the NBA TV mirror only answers residential Canadian IPs and
-  returns 403 to GitHub's US datacenter runner, so a 403 for that one URL is
-  treated as "still available in Canada, keep"; 404/timeouts still drop it.
-  The bulk iptv-org list is maintained and validated by iptv-org itself.
+  run**, all the way down to the **newest HLS media segment** (not just the
+  manifest) and dropped if that fails. One exception: the NBA TV mirror only
+  answers residential Canadian IPs and returns 403 to GitHub's US datacenter
+  runner, so a 403 for that one URL is treated as "still available in Canada,
+  keep"; 404/timeouts still drop it. The bulk iptv-org list is maintained and
+  validated by iptv-org itself.
 - No blank lines, one `group-title` per entry, channels sorted inside each
   section.
 
@@ -68,7 +69,8 @@ particular mirror when the probe sees 403. Other links are treated normally.
   (`workflow_dispatch`).
 - `build_playlist.py` downloads the latest iptv-org index + repository archive,
   fetches `https://tvnow.st/api/channels`, probes every NBA/Canada candidate
-  (2 attempts, 10 s timeout), and writes the two M3U files.
+  (manifest, variant playlist, newest segment; 2 attempts, 10 s timeout), and
+  writes the two M3U files.
 - It only commits if the content changed. If a required upstream (iptv-org or
   the TVNow API) is unreachable, the build fails **without overwriting** the
   published playlist — the previous good version stays live.

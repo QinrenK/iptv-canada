@@ -32,7 +32,7 @@ import time
 import urllib.request
 import zipfile
 from collections import OrderedDict, defaultdict
-from urllib.parse import quote
+from urllib.parse import quote, urljoin
 
 INDEX_URL = "https://iptv-org.github.io/iptv/index.m3u"
 REPO_ZIP_URL = "https://github.com/iptv-org/iptv/archive/refs/heads/master.zip"
@@ -269,6 +269,73 @@ def write_playlist(path: str, lines: list[str]) -> None:
 # ---------------------------------------------------------------------------
 # Health check
 # ---------------------------------------------------------------------------
+STATUS_MARKER = "\n__HLS_STATUS__"
+
+
+def curl_manifest(
+    url: str, ua: str, referer: str | None, origin: str | None, timeout: int
+) -> tuple[str, str, str, str, str]:
+    cmd = [
+        "curl", "-sS", "-L", "--max-time", str(timeout), "-A", ua,
+        "-w", STATUS_MARKER
+        + "%{http_code}|%{content_type}|%{size_download}|%{url_effective}",
+    ]
+    if referer:
+        cmd += ["-e", referer]
+    if origin:
+        cmd += ["-H", f"Origin: {origin}"]
+    cmd.append(url)
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout + 5)
+    except subprocess.TimeoutExpired:
+        return "000", "", "0", "", ""
+    out = proc.stdout or ""
+    body, marker, status = out.rpartition(STATUS_MARKER)
+    if not marker:
+        return "000", "", "0", out, ""
+    parts = status.split("|", 3)
+    return (
+        parts[0] if len(parts) > 0 else "000",
+        parts[1] if len(parts) > 1 else "",
+        parts[2] if len(parts) > 2 else "0",
+        body,
+        parts[3] if len(parts) > 3 else "",
+    )
+
+
+def curl_segment(
+    url: str, ua: str, referer: str | None, origin: str | None, timeout: int
+) -> tuple[str, str, str]:
+    cmd = [
+        "curl", "-sS", "-L", "--max-time", str(timeout), "-o", "/dev/null",
+        "-w", "%{http_code}|%{content_type}|%{size_download}",
+        "-A", ua, "-r", "0-2048",
+    ]
+    if referer:
+        cmd += ["-e", referer]
+    if origin:
+        cmd += ["-H", f"Origin: {origin}"]
+    cmd.append(url)
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout + 5)
+    except subprocess.TimeoutExpired:
+        return "000", "", "0"
+    parts = (proc.stdout or "").split("|")
+    return (
+        parts[0] if len(parts) > 0 else "000",
+        parts[1] if len(parts) > 1 else "",
+        parts[2] if len(parts) > 2 else "0",
+    )
+
+
+def playlist_uris(text: str) -> list[str]:
+    return [
+        line.strip()
+        for line in text.splitlines()
+        if line.strip() and not line.startswith("#")
+    ]
+
+
 def curl_probe(
     url: str,
     *,
@@ -279,38 +346,69 @@ def curl_probe(
     attempts: int = 2,
     timeout: int = 10,
 ) -> tuple[bool, str]:
-    """Return (looks_healthy, status).
+    """Return (healthy, status).
 
-    A healthy stream answers 200/206 with an HLS content type. We download
-    only the first ~2 KB of the manifest, which keeps the hourly run cheap.
+    Checks the manifest *and* the newest media segment. A live HLS manifest
+    whose newest segment returns 502 is not healthy; an old first segment
+    expiring is normal for a live sliding window, which is why we use the
+    last URI in the media playlist.
     """
     last = "no attempt"
     for attempt in range(attempts):
-        cmd = [
-            "curl", "-sS", "-L", "--max-time", str(timeout), "-o", "/dev/null",
-            "-w", "%{http_code}|%{content_type}|%{size_download}",
-            "-A", ua, "-r", "0-2000",
-        ]
-        if referer:
-            cmd += ["-e", referer]
-        if origin:
-            cmd += ["-H", f"Origin: {origin}"]
-        cmd.append(url)
-        try:
-            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout + 5)
-        except subprocess.TimeoutExpired:
-            last = "timeout"
-            continue
-        out = (proc.stdout or "").strip()
-        parts = out.split("|")
-        code = parts[0] if len(parts) > 0 else ""
-        ctype = parts[1] if len(parts) > 1 else ""
-        size = parts[2] if len(parts) > 2 else "0"
-        last = f"{code or '000'} {ctype or '-'} {size}B"
-        if code in ("200", "206") and "mpegurl" in ctype.lower() and size not in ("", "0"):
-            return True, last
+        code, ctype, _size, body, effective_url = curl_manifest(
+            url, ua, referer, origin, timeout
+        )
         if accept_403 and code == "403":
-            return True, f"{last} (403 from US runner; kept for Canada)"
+            return True, "manifest 403 (kept for Canada)"
+        if code not in ("200", "206") or "mpegurl" not in ctype.lower() or not body:
+            last = f"manifest {code or '000'} {ctype or '-'}"
+            if attempt + 1 < attempts:
+                time.sleep(1.0)
+            continue
+
+        # A master playlist points at one or more media playlists.
+        if "#EXT-X-STREAM-INF" in body:
+            candidates = []
+            for variant in playlist_uris(body)[:3]:
+                variant_url = urljoin(effective_url or url, variant)
+                vcode, _vctype, _vsize, vbody, veffective = curl_manifest(
+                    variant_url, ua, referer, origin, timeout
+                )
+                if vcode in ("200", "206") and vbody:
+                    candidates.append((veffective or variant_url, vbody))
+            if not candidates:
+                last = "manifest 200, variants unavailable"
+                if attempt + 1 < attempts:
+                    time.sleep(1.0)
+                continue
+        else:
+            candidates = [(effective_url or url, body)]
+
+        checked_any = False
+        for playlist_url, playlist_body in candidates:
+            segments = playlist_uris(playlist_body)
+            if not segments:
+                continue
+            checked_any = True
+            segment_url = urljoin(playlist_url, segments[-1])
+            scode, sctype, ssize = curl_segment(
+                segment_url, ua, referer, origin, timeout
+            )
+            last = f"manifest 200, segment {scode} {sctype or '-'} {ssize}B"
+            try:
+                size_ok = int(ssize) > 1000
+            except ValueError:
+                size_ok = False
+            if (
+                scode in ("200", "206")
+                and size_ok
+                and "text/html" not in sctype.lower()
+                and "json" not in sctype.lower()
+            ):
+                return True, last
+
+        if not checked_any:
+            last = "manifest 200, no segments"
         if attempt + 1 < attempts:
             time.sleep(1.0)
     return False, last
