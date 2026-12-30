@@ -18,9 +18,19 @@ https://raw.githubusercontent.com/QinrenK/iptv-canada/main/nba-live.m3u
 https://raw.githubusercontent.com/QinrenK/iptv-canada/main/nba-direct.m3u
 ```
 
-Paste the first link into VLC, TiviMate, OTT Navigator, IPTVnator, Kodi (PVR
-IPTV Simple Client), Jellyfin Live TV, or any other M3U/live-stream player. The
-URL stays the same; it is rebuilt every hour by GitHub Actions.
+**GitHub Pages host** — same files, but served with the
+`audio/x-mpegurl` MIME type. Several IPTV players reject GitHub's raw files
+(`text/plain`), so try these first if the raw links will not load:
+
+```
+https://qinrenk.github.io/iptv-canada/iptv.m3u
+https://qinrenk.github.io/iptv-canada/nba-live.m3u
+https://qinrenk.github.io/iptv-canada/nba-direct.m3u
+```
+
+Paste the main link into VLC, TiviMate, OTT Navigator, IPTVnator, Kodi (PVR
+IPTV Simple Client), Jellyfin Live TV, or any other M3U/live-stream player.
+The URLs stay the same; the files are rebuilt every hour by GitHub Actions.
 
 [![Update IPTV playlist](https://github.com/QinrenK/iptv-canada/actions/workflows/update.yml/badge.svg)](https://github.com/QinrenK/iptv-canada/actions/workflows/update.yml)
 
