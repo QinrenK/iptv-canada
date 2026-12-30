@@ -159,6 +159,11 @@ NBA_PINNED = [
      "NBAAntenaPlay.ro@SD", "NBA AntenaPlay (576p)", None),
 ]
 
+# These URLs answer residential Canadian IPs but reject GitHub's US datacenter
+# runner with HTTP 403. A 403 from the runner is therefore treated as "still
+# available in Canada, keep it", while a 404/timeout still removes the entry.
+CA_ONLY_403_URLS = {"http://rezofoot.tv/NBATV/index.m3u8"}
+
 
 # ---------------------------------------------------------------------------
 # M3U helpers
@@ -270,6 +275,7 @@ def curl_probe(
     ua: str = BROWSER_UA,
     referer: str | None = None,
     origin: str | None = None,
+    accept_403: bool = False,
     attempts: int = 2,
     timeout: int = 10,
 ) -> tuple[bool, str]:
@@ -303,6 +309,8 @@ def curl_probe(
         last = f"{code or '000'} {ctype or '-'} {size}B"
         if code in ("200", "206") and "mpegurl" in ctype.lower() and size not in ("", "0"):
             return True, last
+        if accept_403 and code == "403":
+            return True, f"{last} (403 from US runner; kept for Canada)"
         if attempt + 1 < attempts:
             time.sleep(1.0)
     return False, last
@@ -444,7 +452,12 @@ def build() -> None:
                 "extinf": extinf,
                 "opts": opts,
                 "url": url,
-                "probe": {"ua": ua, "referer": referer, "origin": origin},
+                "probe": {
+                    "ua": ua,
+                    "referer": referer,
+                    "origin": origin,
+                    "accept_403": url in CA_ONLY_403_URLS,
+                },
             }
         )
 

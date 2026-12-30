@@ -33,7 +33,10 @@ URL stays the same; it is rebuilt every hour by GitHub Actions.
   - **NBA FAST Channel** (Tubi)
   - **NBA AntenaPlay** (Romania)
 - Every stream added on top of iptv-org is **health-checked on every hourly
-  run** and dropped if it does not answer 200/206 with an HLS manifest.
+  run** and dropped if it does not answer 200/206 with an HLS manifest. One
+  exception: the NBA TV mirror only answers residential Canadian IPs and
+  returns 403 to GitHub's US datacenter runner, so a 403 for that one URL is
+  treated as "still available in Canada, keep"; 404/timeouts still drop it.
   The bulk iptv-org list is maintained and validated by iptv-org itself.
 - No blank lines, one `group-title` per entry, channels sorted inside each
   section.
@@ -54,6 +57,10 @@ Sportsnet is **not dead in the playlist** — the builder re-checks it every run
 The moment TVNow's Sportsnet upstream returns 200/HLS, those channels are added
 automatically; no link change and no manual action needed. The same applies to
 anything else that comes back.
+
+One runner-versus-Canada gotcha: the NBA TV mirror `rezofoot.tv` answers 200
+from Ontario but 403 from GitHub's US runners, so the generator keeps that
+particular mirror when the probe sees 403. Other links are treated normally.
 
 ## How the updating works
 

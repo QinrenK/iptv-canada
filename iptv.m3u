@@ -34,6 +34,8 @@ https://cache0.wonvt.st/live/0db5oui05zn8xx16swui5/master.m3u8|User-Agent=Mozill
 https://cache0.wonvt.st/live/0in1i4q11fbx250cx88k4/master.m3u8
 #EXTINF:-1 tvg-id="TSN5.ca@SD" tvg-logo="https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/canada/tsn-5-ca.png" http-referrer="https://tvnow.st/" http-user-agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/111.0.0.0 Safari/537.36" http-origin="https://tvnow.st" group-title="NBA Live (Canada)",TSN5 (pipe headers)
 https://cache0.wonvt.st/live/0in1i4q11fbx250cx88k4/master.m3u8|User-Agent=Mozilla/5.0%20%28Windows%20NT%2010.0%3B%20Win64%3B%20x64%29%20AppleWebKit/537.36%20%28KHTML%2C%20like%20Gecko%29%20Chrome/111.0.0.0%20Safari/537.36&Referer=https%3A//tvnow.st/&Origin=https%3A//tvnow.st
+#EXTINF:-1 tvg-id="NBATV.us@SD" group-title="NBA Live (Canada)" tvg-logo="https://upload.wikimedia.org/wikipedia/en/thumb/d/d2/NBA_TV.svg/960px-NBA_TV.svg.png",NBA TV (720p)
+http://rezofoot.tv/NBATV/index.m3u8
 #EXTINF:-1 tvg-id="" group-title="NBA Live (Canada)" tvg-logo="https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-states/nba-tv-us.png",The NBA Channel (720p)
 https://jmp2.uk/plu-6792c30abc03978b9b8bb832.m3u8
 #EXTINF:-1 tvg-id="" group-title="NBA Live (Canada)" tvg-logo="https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-states/nba-tv-us.png",NBA FAST Channel (720p)
