@@ -15,6 +15,9 @@ concurrency:
 
 jobs:
   update:
+    # Bulk channels are restricted to the committed ca-allowlist.txt because
+    # GitHub-hosted runners are in the US. Refresh that allowlist from a
+    # Canadian connection with refresh_ca_allowlist.py when needed.
     runs-on: ubuntu-latest
     timeout-minutes: 30
 

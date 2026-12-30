@@ -4,8 +4,10 @@
 Sources
 -------
 * https://iptv-org.github.io/iptv/index.m3u
-    The 11k+ channel iptv-org index. iptv-org maintains and checks this list
-    upstream; we only reorganise it into clean top-level categories.
+    The iptv-org channel index. Only channels whose tvg-id appears in
+    ca-allowlist.txt (built by refresh_ca_allowlist.py from a Canadian
+    connection) are kept. Categories are the original iptv-org group-title
+    categories; nothing is merged or renamed.
 * https://github.com/iptv-org/iptv (master archive)
     Used for the NBA-branded streams that are not in the main index
     (The NBA Channel, NBA FAST Channel).
@@ -16,7 +18,9 @@ Sources
     a channel whose upstream is down is left out and picked up again on a
     later run when it recovers.
 
-Outputs: iptv.m3u (everything) and nba-live.m3u (the NBA section only).
+Outputs: iptv.m3u (all allowed channels + NBA section), nba-live.m3u,
+nba-direct.m3u, aptv.m3u and aptv-nba.m3u (the APTV variants without the
+pipe-header duplicates).
 """
 
 from __future__ import annotations
@@ -32,6 +36,7 @@ import time
 import urllib.request
 import zipfile
 from collections import OrderedDict, defaultdict
+from pathlib import Path
 from urllib.parse import quote, urljoin
 
 INDEX_URL = "https://iptv-org.github.io/iptv/index.m3u"
@@ -50,59 +55,46 @@ OUT_NBA_DIRECT = "nba-direct.m3u"
 OUT_APTV_ALL = "aptv.m3u"
 OUT_APTV_NBA = "aptv-nba.m3u"
 
-# ---------------------------------------------------------------------------
-# Category normalisation: iptv-org's 30 primary categories -> 13 clear sections
-# ---------------------------------------------------------------------------
-CATEGORY_MAP = {
-    "Sports": "Sports",
-    "News": "News",
-    "Movies": "Movies",
-    "Series": "Series",
-    "Kids": "Kids",
-    "Animation": "Kids",
-    "Family": "Kids",
-    "Music": "Music",
-    "Documentary": "Documentary",
-    "Entertainment": "Entertainment",
-    "Comedy": "Entertainment",
-    "Classic": "Entertainment",
-    "Lifestyle": "Lifestyle",
-    "Cooking": "Lifestyle",
-    "Travel": "Lifestyle",
-    "Outdoor": "Lifestyle",
-    "Auto": "Lifestyle",
-    "Shop": "Lifestyle",
-    "Religious": "Religious",
-    "Culture": "Culture & Education",
-    "Education": "Culture & Education",
-    "Science": "Culture & Education",
-    "General": "General",
-    "Public": "General",
-    "Undefined": "Other",
-    "Legislative": "Other",
-    "Business": "Other",
-    "Weather": "Other",
-    "Relax": "Other",
-    "Interactive": "Other",
-}
-
 NBA_SECTION = "NBA Live (Canada)"
-SECTION_ORDER = [
-    NBA_SECTION,
-    "Sports",
-    "News",
-    "Movies",
-    "Series",
-    "Kids",
-    "Music",
+# Order copied from https://iptv-org.github.io/api/categories.json (the repo's
+# own category list), plus iptv-org's "Undefined" bucket at the end. No category
+# names are merged or renamed here.
+CATEGORY_ORDER = [
+    "Auto",
+    "Animation",
+    "Business",
+    "Classic",
+    "Comedy",
+    "Cooking",
+    "Culture",
     "Documentary",
+    "Education",
     "Entertainment",
-    "Lifestyle",
-    "Religious",
-    "Culture & Education",
+    "Family",
     "General",
-    "Other",
+    "Interactive",
+    "Kids",
+    "Legislative",
+    "Lifestyle",
+    "Movies",
+    "Music",
+    "News",
+    "Outdoor",
+    "Public",
+    "Relax",
+    "Religious",
+    "Series",
+    "Science",
+    "Shop",
+    "Sports",
+    "Travel",
+    "Weather",
+    "Woman",
+    "XXX",
+    "Undefined",
 ]
+
+ALLOWLIST_FILE = "ca-allowlist.txt"
 
 # tv-logo/tv-logos paths (verified reachable).
 TVLOGOS_CA = (
@@ -289,7 +281,10 @@ def curl_manifest(
         cmd += ["-H", f"Origin: {origin}"]
     cmd.append(url)
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout + 5)
+        proc = subprocess.run(
+            cmd, capture_output=True, text=True, errors="replace",
+            timeout=timeout + 5,
+        )
     except subprocess.TimeoutExpired:
         return "000", "", "0", "", ""
     out = proc.stdout or ""
@@ -320,7 +315,10 @@ def curl_segment(
         cmd += ["-H", f"Origin: {origin}"]
     cmd.append(url)
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout + 5)
+        proc = subprocess.run(
+            cmd, capture_output=True, text=True, errors="replace",
+            timeout=timeout + 5,
+        )
     except subprocess.TimeoutExpired:
         return "000", "", "0"
     parts = (proc.stdout or "").split("|")
@@ -363,7 +361,8 @@ def curl_probe(
         )
         if accept_403 and code == "403":
             return True, "manifest 403 (kept for Canada)"
-        if code not in ("200", "206") or "mpegurl" not in ctype.lower() or not body:
+        is_hls = "mpegurl" in ctype.lower() or body.lstrip().startswith("#EXTM3U")
+        if code not in ("200", "206") or not is_hls or not body:
             last = f"manifest {code or '000'} {ctype or '-'}"
             if attempt + 1 < attempts:
                 time.sleep(1.0)
@@ -449,6 +448,23 @@ def load_tvnow_channels() -> dict[str, dict]:
         for c in data.get("channels", [])
         if c.get("slug") and c.get("playback")
     }
+
+
+def load_allowlist() -> set[str]:
+    path = Path(ALLOWLIST_FILE)
+    if not path.exists():
+        raise RuntimeError(
+            f"{ALLOWLIST_FILE} is missing; run refresh_ca_allowlist.py from "
+            "a Canadian connection first"
+        )
+    ids = {
+        line.strip()
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.startswith("#")
+    }
+    if not ids:
+        raise RuntimeError(f"{ALLOWLIST_FILE} contains no channel ids")
+    return ids
 
 
 def build() -> None:
@@ -613,36 +629,56 @@ def build() -> None:
 
     print(f"  {NBA_SECTION}: {len(nba_entries)} entries", file=sys.stderr)
 
-    # ---- Normalise every main-index channel into its section ------------
+    # ---- Keep only channels that passed the Canada-side allowlist -------
+    allowlist = load_allowlist()
+    print(f"  CA allowlist: {len(allowlist)} channel ids", file=sys.stderr)
+
+    # Categories are the original iptv-org group-title categories: nothing is
+    # merged or renamed. A channel tagged with several original categories is
+    # placed in each of them (matching iptv-org's per-category playlists).
     buckets: dict[str, list[dict]] = defaultdict(list)
-    unknown: dict[str, int] = defaultdict(int)
+    skipped_by_allowlist = 0
     for entry in index_entries:
         if not entry["url"]:
             continue
-        group = (
-            (get_attr(entry["extinf"], "group-title") or "Undefined")
-            .split(";")[0]
-            .strip()
-        )
-        section = CATEGORY_MAP.get(group)
-        if section is None:
-            unknown[group] += 1
-            section = "Other"
-        extinf = set_attr(entry["extinf"], "group-title", section)
-        buckets[section].append(
-            {
-                "extinf": extinf,
-                "opts": entry["opts"],
-                "url": entry["url"],
-                "title": title_of(extinf),
-            }
-        )
+        tvg_id = get_attr(entry["extinf"], "tvg-id") or ""
+        if tvg_id not in allowlist:
+            skipped_by_allowlist += 1
+            continue
+        groups = [
+            part.strip()
+            for part in (get_attr(entry["extinf"], "group-title") or "Undefined").split(";")
+            if part.strip()
+        ] or ["Undefined"]
+        seen: set[str] = set()
+        for section in groups:
+            if section in seen:
+                continue
+            seen.add(section)
+            extinf = set_attr(entry["extinf"], "group-title", section)
+            buckets[section].append(
+                {
+                    "extinf": extinf,
+                    "opts": entry["opts"],
+                    "url": entry["url"],
+                    "title": title_of(extinf),
+                }
+            )
 
-    if unknown:
-        print(f"  unmapped categories -> Other: {dict(unknown)}", file=sys.stderr)
+    print(
+        f"  kept {len(index_entries) - skipped_by_allowlist} main-index channels; "
+        f"dropped {skipped_by_allowlist} not in the CA allowlist",
+        file=sys.stderr,
+    )
 
     for section in buckets:
         buckets[section].sort(key=lambda e: e["title"].casefold())
+
+    section_order = [NBA_SECTION]
+    section_order.extend(c for c in CATEGORY_ORDER if c in buckets)
+    section_order.extend(
+        sorted(c for c in buckets if c not in CATEGORY_ORDER)
+    )
 
     # ---- Write playlists ------------------------------------------------
     header = ['#EXTM3U x-tvg-url="https://epg.kanya.io/us/guide.xml.gz"']
@@ -651,7 +687,7 @@ def build() -> None:
     counts: OrderedDict[str, int] = OrderedDict()
     counts[NBA_SECTION] = len(nba_entries)
     all_lines.extend(line for e in nba_entries for line in render_entry(e))
-    for section in SECTION_ORDER[1:]:
+    for section in section_order[1:]:
         entries = buckets.get(section, [])
         counts[section] = len(entries)
         all_lines.extend(line for e in entries for line in render_entry(e))
@@ -685,7 +721,7 @@ def build() -> None:
     aptv_all_lines.extend(
         line for e in aptv_nba_entries for line in render_entry(e)
     )
-    for section in SECTION_ORDER[1:]:
+    for section in section_order[1:]:
         aptv_all_lines.extend(
             line for e in buckets.get(section, []) for line in render_entry(e)
         )

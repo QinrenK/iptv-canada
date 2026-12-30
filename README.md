@@ -44,11 +44,19 @@ The URLs stay the same; the files are rebuilt every hour by GitHub Actions.
 
 ## What's inside
 
-- **The full iptv-org catalogue** (about 11,200 channels at the time of writing)
-  from [iptv-org/iptv](https://github.com/iptv-org/iptv),
-  merged into 13 clear sections: Sports, News, Movies, Series, Kids, Music,
-  Documentary, Entertainment, Lifestyle, Religious, Culture & Education,
-  General, Other.
+- **Only the channels that passed a Canada-side check** (7,593 of 11,201
+  unique channels on **2026-12-30**, checked from a Canadian connection;
+  3,608 removed), from
+  [iptv-org/iptv](https://github.com/iptv-org/iptv), in the **original iptv-org
+  categories** (the original category names, not merged or renamed). Channels with
+  multiple original categories appear in each of those categories, matching
+  iptv-org's per-category playlists.
+- With multi-category duplication and the 14 NBA-section entries, `iptv.m3u`
+  contains 8,014 entries; `aptv.m3u` contains 8,009 (the NBA pipe-header
+  duplicates are removed).
+- The allowlist lives in `ca-allowlist.txt`; it is generated from a Canadian
+  connection by `refresh_ca_allowlist.py`. (GitHub's hosted runners are in the
+  US, so the hourly workflow cannot re-run the Canadian geo check itself.)
 - **NBA Live (Canada)** as the first section:
   - **First four entries are header-free** and work in the widest range of
     players: NBA TV, The NBA Channel (Pluto TV), NBA FAST Channel (Tubi),
@@ -56,19 +64,16 @@ The URLs stay the same; the files are rebuilt every hour by GitHub Actions.
   - **TSN 1–5** live channels (the other Canadian NBA rights holder)
   - **Sportsnet 360 / East / One / Ontario / West** — only when their upstream
     is actually answering (see status below)
-- Every stream added on top of iptv-org is **health-checked on every hourly
-  run**, all the way down to the **newest HLS media segment** (not just the
-  manifest) and dropped if that fails. One exception: the NBA TV mirror can
-  return 403 to GitHub's US datacenter runner even while it works from Canada,
-  so a 403 for that one URL is treated as "still available in Canada, keep";
-  404/timeouts still drop it. The bulk iptv-org list is maintained and
-  validated by iptv-org itself.
+- The NBA/TSN additions are **health-checked on every hourly run**, down to
+  the newest HLS media segment (not just the manifest), and dropped if they
+  fail. The NBA TV mirror may return 403 to the US runner while working in
+  Canada, so a 403 for that URL is kept.
 - No blank lines, one `group-title` per entry, channels sorted inside each
   section.
 
 ## Status — Sportsnet
 
-Checked from Ontario on **2026-12-29 23:00 ET**:
+Checked from Ontario on **2026-12-30 09:44 ET**:
 
 | Channel source | Result |
 | --- | --- |
@@ -95,7 +100,12 @@ normally.
 - `build_playlist.py` downloads the latest iptv-org index + repository archive,
   fetches `https://tvnow.st/api/channels`, probes every NBA/Canada candidate
   (manifest, variant playlist, newest segment; 2 attempts, 10 s timeout), and
-  writes the two M3U files.
+  writes the M3U files. For the bulk, it keeps only `ca-allowlist.txt` channel
+  ids and uses the original iptv-org categories.
+- The allowlist is a snapshot from a Canadian connection. The hourly workflow
+  refreshes URLs/metadata for those allowed channels and removes any that have
+  disappeared from iptv-org, but newly added iptv-org channels do not appear
+  until `refresh_ca_allowlist.py` is run again from Canada.
 - It only commits if the content changed. If a required upstream (iptv-org or
   the TVNow API) is unreachable, the build fails **without overwriting** the
   published playlist — the previous good version stays live.
@@ -189,9 +199,13 @@ more reliable.
 ## Local rebuild
 
 ```bash
+# from a Canadian connection — takes a while (checks every channel)
+python3 refresh_ca_allowlist.py
 python3 build_playlist.py
 ```
 
+`refresh_ca_allowlist.py` supports `--limit`, `--workers` and `--passes` for
+debugging and writes `ca-check-results.tsv` alongside the allowlist.
 Requires Python 3.10+ and `curl`. iptv-org publishes its index under its own
 licence; TVNow links are third-party. No video files are hosted in this repo —
 it contains only playlist links and a small generator.
